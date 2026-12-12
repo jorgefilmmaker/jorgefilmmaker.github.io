@@ -1,47 +1,46 @@
-/* Load YouTube only after a visitor chooses to play a film. */
-(() => {
-  if (!window.HTMLDialogElement) return;
-  const dialog = document.createElement('dialog');
-  dialog.className = 'film-player';
-  dialog.setAttribute('aria-labelledby', 'player-title');
-  dialog.innerHTML = '<div class="player-heading"><h2 id="player-title"></h2><button type="button" class="player-close" aria-label="Close video">×</button></div><div class="player-stage"></div><a class="player-fallback" target="_blank" rel="noopener noreferrer">Watch on YouTube</a>';
-  document.body.append(dialog);
-  const stage = dialog.querySelector('.player-stage');
-  const close = dialog.querySelector('.player-close');
-  let trigger;
-  document.addEventListener('click', event => {
-    const shortcut = event.target.closest('a[data-play-target]');
-    const link = shortcut ? document.getElementById(shortcut.dataset.playTarget)?.querySelector('a.video-cover[data-video]') : event.target.closest('a.video-cover[data-video], a[data-video-id]');
-    if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    const id = link.dataset.video || link.dataset.videoId;
-    if (!/^[\w-]{11}$/.test(id)) return;
-    event.preventDefault();
-    trigger = shortcut || link;
-    const card = link.closest('.film-card, .project, .reel-preview');
-    const title = link.dataset.videoTitle || link.getAttribute('aria-label')?.replace(/^Play /, '') || 'Film';
-    dialog.querySelector('#player-title').textContent = title;
-    dialog.querySelector('.player-fallback').href = link.href;
-    dialog.classList.toggle('portrait-player', !!link.closest('.vertical-video') || !!card?.classList.contains('portrait'));
-    const iframe = document.createElement('iframe');
-    iframe.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&playsinline=1`;
-    iframe.title = title + ' — YouTube video player';
-    iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
-    iframe.allowFullscreen = true;
-    iframe.referrerPolicy = 'strict-origin-when-cross-origin';
-    stage.replaceChildren(iframe);
-    document.body.classList.add('player-open');
-    dialog.showModal();
-    close.focus({preventScroll:true});
-  });
-  close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('click', event => {
-    if (event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
-  });
-  dialog.addEventListener('close', () => {
-    stage.replaceChildren(); // Stop playback and release the player immediately.
-    document.body.classList.remove('player-open');
-    trigger?.focus({preventScroll:true});
-  });
-})();
+// Load a YouTube player only after an explicit request; keep one active at a time.
+let activeVideo = null;
+function restoreVideo(moveFocus = false) {
+  if (!activeVideo) return;
+  const { frame, cover } = activeVideo;
+  frame.replaceChildren(cover);
+  activeVideo = null;
+  if (moveFocus) cover.focus();
+}
+document.addEventListener('click', (event) => {
+  const shortcut = event.target.closest('a[data-play-target]');
+  if (shortcut && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    const frame = document.getElementById(shortcut.dataset.playTarget);
+    const target = frame?.querySelector('a.video-cover[data-video]');
+    if (target || frame?.querySelector('iframe')) {
+      event.preventDefault();
+      frame.scrollIntoView({block:'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+      if (target) target.click();
+      else frame.querySelector('button, iframe')?.focus();
+      return;
+    }
+  }
+
+  const cover = event.target.closest('a.video-cover[data-video]');
+  if (!cover || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const videoId = cover.dataset.video;
+  if (!/^[\w-]{11}$/.test(videoId)) return;
+  event.preventDefault();
+  restoreVideo();
+  const frame = cover.parentElement;
+  const player = document.createElement('iframe');
+  player.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&playsinline=1`;
+  player.title = cover.getAttribute('aria-label').replace(/^Play /, '');
+  player.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+  player.referrerPolicy = 'strict-origin-when-cross-origin';
+  player.allowFullscreen = true;
+  const close = document.createElement('button');
+  close.className = 'close-player';
+  close.type = 'button';
+  close.textContent = '×';
+  close.setAttribute('aria-label', 'Close video');
+  close.addEventListener('click', () => restoreVideo(true));
+  frame.replaceChildren(player, close);
+  activeVideo = { frame, cover };
+  close.focus();
+});
